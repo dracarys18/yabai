@@ -1,5 +1,6 @@
 extern struct event_loop g_event_loop;
 extern enum mission_control_mode g_mission_control_mode;
+extern uint64_t g_mission_control_sid;
 extern volatile uint64_t __last_cmd_tab_time;
 
 #pragma clang diagnostic push
@@ -108,4 +109,16 @@ void mission_control_unobserve(void)
 static inline bool mission_control_is_active(void)
 {
     return g_mission_control_mode != MISSION_CONTROL_MODE_INACTIVE;
+}
+
+//
+// NOTE: The temporary space Mission Control creates is not always reported as destroyed, e.g. when
+// a display is reconnected while it is being torn down, and the stale id then refuses every space
+// operation. The display and wake events reset it, where the space list is rebuilt anyway.
+//
+
+void mission_control_reset(void)
+{
+    g_mission_control_sid = 0;
+    g_mission_control_mode = MISSION_CONTROL_MODE_INACTIVE;
 }
