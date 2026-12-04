@@ -3,6 +3,8 @@ extern enum mission_control_mode g_mission_control_mode;
 extern uint64_t g_mission_control_sid;
 extern volatile uint64_t __last_cmd_tab_time;
 
+void mission_control_reset(void);
+
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-parameter"
 static CONNECTION_CALLBACK(connection_handler)
@@ -106,9 +108,50 @@ void mission_control_unobserve(void)
     }
 }
 
+//
+// NOTE: Clearing the mode depends on the Dock's AXExposeExit notification and the
+// temporary space's destroy event, and macOS 27 drops both often enough that the
+// stale mode then refuses every space operation until a display change, a wake or a
+// Control Center visit resets it. Validate the cached state against the space list
+// before refusing, and fall back to a short timeout when there is no space id.
+//
+
+static uint64_t g_mission_control_unverified_since = 0;
+
 static inline bool mission_control_is_active(void)
 {
-    return g_mission_control_mode != MISSION_CONTROL_MODE_INACTIVE;
+    if (g_mission_control_mode == MISSION_CONTROL_MODE_INACTIVE) {
+        g_mission_control_unverified_since = 0;
+        return false;
+    }
+
+    if (g_mission_control_sid) {
+        if (SLSSpaceGetType(g_connection, g_mission_control_sid) == 3) {
+            return true;
+        }
+
+        debug("%s: stale mission-control space %llu, resetting\n", __FUNCTION__, g_mission_control_sid);
+        mission_control_reset();
+        return false;
+    }
+
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    uint64_t now_ns = (uint64_t) now.tv_sec * 1000000000ull + (uint64_t) now.tv_nsec;
+
+    if (g_mission_control_unverified_since == 0) {
+        g_mission_control_unverified_since = now_ns;
+        return true;
+    }
+
+    if (now_ns - g_mission_control_unverified_since < 20000000000ull) {
+        return true;
+    }
+
+    debug("%s: stale mission-control state, resetting\n", __FUNCTION__);
+    g_mission_control_unverified_since = 0;
+    mission_control_reset();
+    return false;
 }
 
 //
